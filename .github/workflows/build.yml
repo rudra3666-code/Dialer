@@ -24,7 +24,8 @@ jobs:
           gradle-version: 8.5
 
       - name: Build debug APK
-        run: gradle assembleDebug
+        working-directory: app
+        run: gradle :app:assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
