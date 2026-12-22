@@ -24,9 +24,9 @@ jobs:
           gradle-version: 8.5
 
       - name: Build debug APK
-        run: gradle assemble Debug
-    
-      - name: Upload APK
+        run: gradle assembleDebug
+        working-directory: app
+        name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: dialer-apk
