@@ -3,13 +3,7 @@ name: Build APK
 on:
   push:
     branches: [ "main" ]
-  pull_request:
-    branches: [ "main" ]
   workflow_dispatch:
-
-concurrency:
-  group: build-apk-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   build:
@@ -32,17 +26,31 @@ jobs:
           gradle-version: "8.11.1"
 
       - name: Build debug APK
+        id: build
+        continue-on-error: true
         run: |
-          if [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew :app:assembleDebug --stacktrace --no-daemon
-          else
-            gradle :app:assembleDebug --stacktrace --no-daemon
-          fi
+          gradle :app:assembleDebug --console=plain --stacktrace --no-daemon 2>&1 | tee build.log
+          exit ${PIPESTATUS[0]}
 
-      - name: Show built files
+      - name: Show the real error
+        if: steps.build.outcome == 'failure'
+        run: |
+          echo "## Build failed, real error below" >> $GITHUB_STEP_SUMMARY
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          grep -n -E "^e: |What went wrong|error:|Execution failed|Could not|not found|Unresolved|SDK location|Manifest merger|Plugin " build.log | head -n 25 >> $GITHUB_STEP_SUMMARY || true
+          echo '' >> $GITHUB_STEP_SUMMARY
+          sed -n '/What went wrong/,/Try:/p' build.log | head -n 20 >> $GITHUB_STEP_SUMMARY || true
+          echo '```' >> $GITHUB_STEP_SUMMARY
+          grep -E "^e: |What went wrong|Execution failed|Could not|not found|Unresolved|SDK location" build.log | head -n 5 | while read -r line; do echo "::error::$line"; done
+          exit 1
+
+      - name: Upload full log
         if: always()
-        run: find . -name "*.apk" -type f
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
@@ -50,13 +58,3 @@ jobs:
           name: dialer-apk
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-      - name: Upload build reports on failure
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-reports
-          path: |
-            app/build/reports/
-            app/build/outputs/logs/
-          if-no-files-found: ignore
