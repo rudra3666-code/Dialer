@@ -53,8 +53,6 @@ public class MainActivity extends AppCompatActivity {
 
         BottomNavigationView nav = new BottomNavigationView(this);
         Menu m = nav.getMenu();
-        m.add(0, 1, 0, "Favourites").setIcon(R.drawable.ic_star);
-        m.add(0, 2, 1, "Recents").setIcon(R.drawable.ic_recents);
         m.add(0, 3, 2, "Contacts").setIcon(R.drawable.ic_contacts);
         m.add(0, 4, 3, "Keypad").setIcon(R.drawable.ic_keypad);
         m.add(0, 5, 4, "Settings").setIcon(R.drawable.ic_settings);
