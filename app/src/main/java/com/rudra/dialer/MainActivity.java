@@ -312,5 +312,10 @@ public class MainActivity extends AppCompatActivity {
         }
         Intent i = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(num)));
         startActivity(i);
+
+        Intent screen = new Intent(this, CallActivity.class);
+        screen.putExtra("number", num);
+        screen.putExtra("name", findName(num));
+        startActivity(screen);
     }
 }
