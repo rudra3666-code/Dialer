@@ -3,23 +3,40 @@ package com.rudra.dialer;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.CallLog;
+import android.provider.ContactsContract;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.GridLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
 public class MainActivity extends AppCompatActivity {
 
-    private TextView numberView;
+    private FrameLayout content;
+    private LinearLayout tabBar;
     private final StringBuilder number = new StringBuilder();
+    private TextView numberView;
+    private TextView matchView;
+    private final String[] tabNames = {"Favourites", "Recents", "Contacts", "Keypad", "Settings"};
+    private final TextView[] tabViews = new TextView[5];
+    private int currentTab = 3;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -27,13 +44,207 @@ public class MainActivity extends AppCompatActivity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(24, 48, 24, 24);
+        root.setBackgroundColor(Color.WHITE);
+
+        content = new FrameLayout(this);
+        root.addView(content, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        tabBar = new LinearLayout(this);
+        tabBar.setOrientation(LinearLayout.HORIZONTAL);
+        tabBar.setBackgroundColor(Color.parseColor("#F2F2F7"));
+        tabBar.setPadding(0, 24, 0, 24);
+        for (int i = 0; i < 5; i++) {
+            final int index = i;
+            TextView t = new TextView(this);
+            t.setText(tabNames[i]);
+            t.setTextSize(12);
+            t.setGravity(Gravity.CENTER);
+            t.setOnClickListener(v -> showTab(index));
+            tabViews[i] = t;
+            tabBar.addView(t, new LinearLayout.LayoutParams(0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        root.addView(tabBar);
+
+        setContentView(root);
+        askPermissions();
+        showTab(3);
+    }
+
+    private void askPermissions() {
+        String[] perms = {
+                Manifest.permission.CALL_PHONE,
+                Manifest.permission.READ_CONTACTS,
+                Manifest.permission.READ_CALL_LOG
+        };
+        boolean need = false;
+        for (String p : perms) {
+            if (ContextCompat.checkSelfPermission(this, p) != PackageManager.PERMISSION_GRANTED) {
+                need = true;
+            }
+        }
+        if (need) {
+            ActivityCompat.requestPermissions(this, perms, 1);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] results) {
+        super.onRequestPermissionsResult(code, perms, results);
+        showTab(currentTab);
+    }
+
+    private boolean has(String perm) {
+        return ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void showTab(int index) {
+        currentTab = index;
+        for (int i = 0; i < 5; i++) {
+            tabViews[i].setTextColor(i == index ? Color.parseColor("#007AFF") : Color.GRAY);
+        }
+        content.removeAllViews();
+        if (index == 0) content.addView(buildFavourites());
+        else if (index == 1) content.addView(buildRecents());
+        else if (index == 2) content.addView(buildContacts());
+        else if (index == 3) content.addView(buildKeypad());
+        else content.addView(buildSettings());
+    }
+
+    private TextView title(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(32);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(48, 96, 48, 32);
+        return t;
+    }
+
+    private TextView row(String main, String sub) {
+        TextView t = new TextView(this);
+        t.setText(sub == null ? main : main + "\n" + sub);
+        t.setTextSize(18);
+        t.setPadding(48, 28, 48, 28);
+        return t;
+    }
+
+    private View buildFavourites() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(title("Favourites"));
+        box.addView(row("अभी कोई फेवरेट नहीं है", null));
+        return box;
+    }
+
+    private View buildSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(title("Settings"));
+        box.addView(row("अभी कुछ नहीं है", null));
+        return box;
+    }
+
+    private View buildRecents() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(title("Recents"));
+        scroll.addView(box);
+
+        if (!has(Manifest.permission.READ_CALL_LOG)) {
+            box.addView(row("कॉल लॉग की इजाज़त चाहिए", null));
+            return scroll;
+        }
+
+        Cursor c = getContentResolver().query(CallLog.Calls.CONTENT_URI, null, null, null,
+                CallLog.Calls.DATE + " DESC");
+        if (c != null) {
+            int count = 0;
+            SimpleDateFormat f = new SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault());
+            while (c.moveToNext() && count < 100) {
+                String num = c.getString(c.getColumnIndexOrThrow(CallLog.Calls.NUMBER));
+                String name = c.getString(c.getColumnIndexOrThrow(CallLog.Calls.CACHED_NAME));
+                int type = c.getInt(c.getColumnIndexOrThrow(CallLog.Calls.TYPE));
+                long date = c.getLong(c.getColumnIndexOrThrow(CallLog.Calls.DATE));
+                String label = (name != null && name.length() > 0) ? name : num;
+                TextView r = row(label, f.format(new Date(date)));
+                if (type == CallLog.Calls.MISSED_TYPE) r.setTextColor(Color.RED);
+                final String dial = num;
+                r.setOnClickListener(v -> startCall(dial));
+                box.addView(r);
+                count++;
+            }
+            c.close();
+        }
+        return scroll;
+    }
+
+    private View buildContacts() {
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(title("Contacts"));
+        scroll.addView(box);
+
+        if (!has(Manifest.permission.READ_CONTACTS)) {
+            box.addView(row("कॉन्टैक्ट्स की इजाज़त चाहिए", null));
+            return scroll;
+        }
+
+        Cursor c = getContentResolver().query(
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI, null, null, null,
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC");
+        if (c != null) {
+            while (c.moveToNext()) {
+                String name = c.getString(c.getColumnIndexOrThrow(
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME));
+                String num = c.getString(c.getColumnIndexOrThrow(
+                        ContactsContract.CommonDataKinds.Phone.NUMBER));
+                TextView r = row(name, num);
+                final String dial = num;
+                r.setOnClickListener(v -> startCall(dial));
+                box.addView(r);
+            }
+            c.close();
+        }
+        return scroll;
+    }
+
+    private String findName(String digits) {
+        if (digits.length() < 3 || !has(Manifest.permission.READ_CONTACTS)) return "";
+        Uri uri = Uri.withAppendedPath(ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+                Uri.encode(digits));
+        Cursor c = getContentResolver().query(uri,
+                new String[]{ContactsContract.PhoneLookup.DISPLAY_NAME}, null, null, null);
+        String name = "";
+        if (c != null) {
+            if (c.moveToFirst()) name = c.getString(0);
+            c.close();
+        }
+        return name;
+    }
+
+    private View buildKeypad() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(24, 96, 24, 24);
 
         numberView = new TextView(this);
         numberView.setTextSize(36);
         numberView.setGravity(Gravity.CENTER);
-        root.addView(numberView, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 220));
+        numberView.setText(number.toString());
+        box.addView(numberView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        matchView = new TextView(this);
+        matchView.setTextSize(14);
+        matchView.setTextColor(Color.GRAY);
+        matchView.setGravity(Gravity.CENTER);
+        box.addView(matchView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 80));
 
         GridLayout grid = new GridLayout(this);
         grid.setColumnCount(3);
@@ -41,51 +252,65 @@ public class MainActivity extends AppCompatActivity {
         for (String k : keys) {
             Button b = new Button(this);
             b.setText(k);
-            b.setTextSize(24);
+            b.setTextSize(26);
+            b.setBackgroundColor(Color.parseColor("#E9E9EB"));
             b.setOnClickListener(v -> {
                 number.append(k);
-                numberView.setText(number.toString());
+                refreshNumber();
             });
             GridLayout.LayoutParams p = new GridLayout.LayoutParams();
             p.width = 0;
-            p.height = 170;
+            p.height = 190;
+            p.setMargins(14, 14, 14, 14);
             p.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
             grid.addView(b, p);
         }
-        root.addView(grid);
+        box.addView(grid);
 
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        row.setPadding(0, 24, 0, 0);
+
+        View spacer = new View(this);
+        row.addView(spacer, new LinearLayout.LayoutParams(0, 10, 1f));
 
         Button callBtn = new Button(this);
         callBtn.setText("Call");
-        callBtn.setOnClickListener(v -> makeCall());
-        row.addView(callBtn, new LinearLayout.LayoutParams(0, 170, 2f));
+        callBtn.setTextColor(Color.WHITE);
+        callBtn.setBackgroundColor(Color.parseColor("#34C759"));
+        callBtn.setOnClickListener(v -> startCall(number.toString()));
+        row.addView(callBtn, new LinearLayout.LayoutParams(0, 190, 1f));
 
         Button delBtn = new Button(this);
         delBtn.setText("Delete");
+        delBtn.setBackgroundColor(Color.TRANSPARENT);
         delBtn.setOnClickListener(v -> {
             if (number.length() > 0) {
                 number.deleteCharAt(number.length() - 1);
-                numberView.setText(number.toString());
+                refreshNumber();
             }
         });
-        row.addView(delBtn, new LinearLayout.LayoutParams(0, 170, 1f));
+        row.addView(delBtn, new LinearLayout.LayoutParams(0, 190, 1f));
 
-        root.addView(row);
-        setContentView(root);
+        box.addView(row);
+        refreshNumber();
+        return box;
     }
 
-    private void makeCall() {
-        if (number.length() == 0) return;
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE)
-                != PackageManager.PERMISSION_GRANTED) {
+    private void refreshNumber() {
+        numberView.setText(number.toString());
+        matchView.setText(findName(number.toString()));
+    }
+
+    private void startCall(String num) {
+        if (num == null || num.length() == 0) return;
+        if (!has(Manifest.permission.CALL_PHONE)) {
             ActivityCompat.requestPermissions(this,
-                    new String[]{Manifest.permission.CALL_PHONE}, 1);
+                    new String[]{Manifest.permission.CALL_PHONE}, 2);
             return;
         }
-        Intent i = new Intent(Intent.ACTION_CALL,
-                Uri.parse("tel:" + Uri.encode(number.toString())));
+        Intent i = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(num)));
         startActivity(i);
     }
 }
