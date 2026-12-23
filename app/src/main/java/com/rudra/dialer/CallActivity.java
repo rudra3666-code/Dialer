@@ -1,150 +1,171 @@
 package com.rudra.dialer;
 
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
-import android.media.AudioManager;
-import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.view.Gravity;
-import android.view.View;
-import android.widget.LinearLayout;
-import android.widget.TextView;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.Build;
+import android.telecom.Call;
+import android.telecom.CallAudioState;
+import android.telecom.InCallService;
 
-import androidx.appcompat.app.AppCompatActivity;
+public class CallService extends InCallService {
 
-import java.util.Locale;
+    public static final String ACTION_HANGUP = "com.rudra.dialer.HANGUP";
+    public static final String ACTION_MUTE = "com.rudra.dialer.MUTE";
+    public static final String ACTION_SPEAKER = "com.rudra.dialer.SPEAKER";
+    private static final String CHANNEL = "ongoing_call";
+    private static final int NOTIF_ID = 77;
 
-public class CallActivity extends AppCompatActivity {
+    public static Call currentCall;
+    public static CallService instance;
 
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private int seconds = 0;
-    private TextView timerView;
-    private boolean speakerOn = false;
-    private boolean muteOn = false;
-    private AudioManager audio;
+    private boolean muted = false;
+    private boolean speaker = false;
 
-    private final Runnable tick = new Runnable() {
+    private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
-        public void run() {
-            seconds++;
-            timerView.setText(String.format(Locale.US, "%02d:%02d", seconds / 60, seconds % 60));
-            handler.postDelayed(this, 1000);
+        public void onReceive(Context context, Intent intent) {
+            String a = intent.getAction();
+            if (ACTION_HANGUP.equals(a)) {
+                hangUp();
+            } else if (ACTION_MUTE.equals(a)) {
+                toggleMute();
+            } else if (ACTION_SPEAKER.equals(a)) {
+                toggleSpeaker();
+            }
+        }
+    };
+
+    private final Call.Callback callback = new Call.Callback() {
+        @Override
+        public void onStateChanged(Call call, int state) {
+            if (state == Call.STATE_DISCONNECTED) {
+                clear();
+            } else {
+                showNotification();
+            }
         }
     };
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        audio = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
-
-        String number = getIntent().getStringExtra("number");
-        String name = getIntent().getStringExtra("name");
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);
-        root.setBackgroundColor(Color.parseColor("#1C3A5E"));
-        root.setPadding(48, 160, 48, 96);
-
-        timerView = new TextView(this);
-        timerView.setText("00:00");
-        timerView.setTextSize(16);
-        timerView.setTextColor(Color.parseColor("#B0C4DE"));
-        timerView.setGravity(Gravity.CENTER);
-        root.addView(timerView);
-
-        TextView nameView = new TextView(this);
-        boolean hasName = name != null && name.length() > 0;
-        nameView.setText(hasName ? name : number);
-        nameView.setTextSize(32);
-        nameView.setTextColor(Color.WHITE);
-        nameView.setGravity(Gravity.CENTER);
-        nameView.setPadding(0, 16, 0, 0);
-        root.addView(nameView);
-
-        if (hasName) {
-            TextView numView = new TextView(this);
-            numView.setText(number);
-            numView.setTextSize(16);
-            numView.setTextColor(Color.parseColor("#B0C4DE"));
-            numView.setGravity(Gravity.CENTER);
-            root.addView(numView);
+    public void onCreate() {
+        super.onCreate();
+        instance = this;
+        IntentFilter f = new IntentFilter();
+        f.addAction(ACTION_HANGUP);
+        f.addAction(ACTION_MUTE);
+        f.addAction(ACTION_SPEAKER);
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(receiver, f);
         }
-
-        View space = new View(this);
-        root.addView(space, new LinearLayout.LayoutParams(10, 0, 1f));
-
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setGravity(Gravity.CENTER);
-
-        final TextView speaker = circle("Speaker", Color.parseColor("#33FFFFFF"));
-        speaker.setOnClickListener(v -> {
-            speakerOn = !speakerOn;
-            audio.setMode(AudioManager.MODE_IN_COMMUNICATION);
-            audio.setSpeakerphoneOn(speakerOn);
-            paint(speaker, speakerOn);
-        });
-
-        final TextView keypad = circle("Keypad", Color.parseColor("#33FFFFFF"));
-
-        final TextView mute = circle("Mute", Color.parseColor("#33FFFFFF"));
-        mute.setOnClickListener(v -> {
-            muteOn = !muteOn;
-            audio.setMicrophoneMute(muteOn);
-            paint(mute, muteOn);
-        });
-
-        buttons.addView(speaker, btnParams());
-        buttons.addView(keypad, btnParams());
-        buttons.addView(mute, btnParams());
-        root.addView(buttons);
-
-        TextView end = circle("End", Color.parseColor("#FF3B30"));
-        end.setOnClickListener(v -> finish());
-        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(200, 200);
-        ep.topMargin = 80;
-        ep.gravity = Gravity.CENTER_HORIZONTAL;
-        root.addView(end, ep);
-
-        setContentView(root);
-        handler.postDelayed(tick, 1000);
-    }
-
-    private LinearLayout.LayoutParams btnParams() {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(200, 200);
-        p.setMargins(24, 0, 24, 0);
-        return p;
-    }
-
-    private TextView circle(String label, int color) {
-        TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextSize(13);
-        t.setTextColor(Color.WHITE);
-        t.setGravity(Gravity.CENTER);
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(color);
-        t.setBackground(g);
-        return t;
-    }
-
-    private void paint(TextView t, boolean on) {
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(on ? Color.WHITE : Color.parseColor("#33FFFFFF"));
-        t.setBackground(g);
-        t.setTextColor(on ? Color.BLACK : Color.WHITE);
     }
 
     @Override
-    protected void onDestroy() {
+    public void onDestroy() {
         super.onDestroy();
-        handler.removeCallbacks(tick);
-        audio.setSpeakerphoneOn(false);
-        audio.setMicrophoneMute(false);
+        try {
+            unregisterReceiver(receiver);
+        } catch (Exception ignored) {
+        }
+        instance = null;
+    }
+
+    @Override
+    public void onCallAdded(Call call) {
+        super.onCallAdded(call);
+        currentCall = call;
+        call.registerCallback(callback);
+        showNotification();
+
+        Intent i = new Intent(this, CallActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        i.putExtra("number", numberOf(call));
+        i.putExtra("name", "");
+        startActivity(i);
+    }
+
+    @Override
+    public void onCallRemoved(Call call) {
+        super.onCallRemoved(call);
+        call.unregisterCallback(callback);
+        clear();
+    }
+
+    public static String numberOf(Call call) {
+        if (call == null || call.getDetails() == null || call.getDetails().getHandle() == null) {
+            return "";
+        }
+        return call.getDetails().getHandle().getSchemeSpecificPart();
+    }
+
+    public void hangUp() {
+        if (currentCall != null) {
+            currentCall.disconnect();
+        }
+    }
+
+    public void toggleMute() {
+        muted = !muted;
+        setMuted(muted);
+    }
+
+    public void toggleSpeaker() {
+        speaker = !speaker;
+        setAudioRoute(speaker ? CallAudioState.ROUTE_SPEAKER : CallAudioState.ROUTE_EARPIECE);
+    }
+
+    private void clear() {
+        currentCall = null;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        nm.cancel(NOTIF_ID);
+    }
+
+    private PendingIntent action(String act, int code) {
+        Intent i = new Intent(act);
+        i.setPackage(getPackageName());
+        return PendingIntent.getBroadcast(this, code, i,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private void showNotification() {
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(CHANNEL, "Ongoing call",
+                    NotificationManager.IMPORTANCE_LOW);
+            nm.createNotificationChannel(ch);
+        }
+
+        Intent open = new Intent(this, CallActivity.class);
+        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        open.putExtra("number", numberOf(currentCall));
+        open.putExtra("name", "");
+        PendingIntent openPi = PendingIntent.getActivity(this, 1, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(this, CHANNEL)
+                : new Notification.Builder(this);
+
+        b.setSmallIcon(android.R.drawable.sym_action_call)
+                .setContentTitle(numberOf(currentCall))
+                .setContentText("Ongoing call")
+                .setOngoing(true)
+                .setUsesChronometer(true)
+                .setContentIntent(openPi)
+                .addAction(new Notification.Action.Builder(null, "Speaker",
+                        action(ACTION_SPEAKER, 2)).build())
+                .addAction(new Notification.Action.Builder(null, "Mute",
+                        action(ACTION_MUTE, 3)).build())
+                .addAction(new Notification.Action.Builder(null, "Hang up",
+                        action(ACTION_HANGUP, 4)).build());
+
+        nm.notify(NOTIF_ID, b.build());
     }
 }
