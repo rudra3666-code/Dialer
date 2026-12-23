@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+<Manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rudra.dialer">
 
     <uses-permission android:name="android.permission.CALL_PHONE" />
