@@ -4,13 +4,10 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Build;
 import android.provider.ContactsContract;
 import android.telecom.Call;
 import android.telecom.CallAudioState;
@@ -19,99 +16,52 @@ import android.telecom.VideoProfile;
 
 public class CallService extends InCallService {
 
-    public static final String ACTION_HANGUP = "com.rudra.dialer.HANGUP";
-    public static final String ACTION_MUTE = "com.rudra.dialer.MUTE";
-    public static final String ACTION_SPEAKER = "com.rudra.dialer.SPEAKER";
-    public static final String ACTION_ANSWER = "com.rudra.dialer.ANSWER";
-    private static final String CHANNEL = "ongoing_call";
-    private static final String CHANNEL_RING = "incoming_call";
-    private static final int NOTIF_ID = 77;
-
     public static Call currentCall;
     public static CallService instance;
-
-    private boolean muted = false;
-    private boolean speaker = false;
-
-    private final BroadcastReceiver receiver = new BroadcastReceiver() {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            String a = intent.getAction();
-            if (ACTION_HANGUP.equals(a)) {
-                hangUp();
-            } else if (ACTION_MUTE.equals(a)) {
-                toggleMute();
-            } else if (ACTION_SPEAKER.equals(a)) {
-                toggleSpeaker();
-            } else if (ACTION_ANSWER.equals(a)) {
-                answer();
-            }
-        }
-    };
+    public boolean muted = false;
+    public boolean speaker = false;
 
     private final Call.Callback callback = new Call.Callback() {
         @Override
         public void onStateChanged(Call call, int state) {
-            if (state == Call.STATE_DISCONNECTED) {
-                clear();
-            } else {
-                showNotification();
-            }
+            if (state != Call.STATE_DISCONNECTED) notifyCall();
         }
     };
 
     @Override
-    public void onCreate() {
-        super.onCreate();
-        instance = this;
-        IntentFilter f = new IntentFilter();
-        f.addAction(ACTION_HANGUP);
-        f.addAction(ACTION_MUTE);
-        f.addAction(ACTION_SPEAKER);
-        f.addAction(ACTION_ANSWER);
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(receiver, f, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(receiver, f);
-        }
-    }
-
-    @Override
-    public void onDestroy() {
-        super.onDestroy();
-        try {
-            unregisterReceiver(receiver);
-        } catch (Exception ignored) {
-        }
-        instance = null;
-    }
-
-    @Override
     public void onCallAdded(Call call) {
-        super.onCallAdded(call);
+        instance = this;
         currentCall = call;
+        muted = false;
+        speaker = false;
         call.registerCallback(callback);
-        showNotification();
-
-        boolean ringing = call.getState() == Call.STATE_RINGING;
-        Intent i = new Intent(this, ringing ? IncomingCallActivity.class : CallActivity.class);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        i.putExtra("number", numberOf(call));
-        i.putExtra("name", nameFor(this, numberOf(call)));
-        startActivity(i);
+        notifyCall();
+        startActivity(screen(call));
     }
 
     @Override
     public void onCallRemoved(Call call) {
-        super.onCallRemoved(call);
         call.unregisterCallback(callback);
-        clear();
+        if (call == currentCall) {
+            currentCall = null;
+            getSystemService(NotificationManager.class).cancel(77);
+        }
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        return START_NOT_STICKY;
+    }
+
+    private Intent screen(Call call) {
+        boolean ringing = call.getState() == Call.STATE_RINGING;
+        Intent i = new Intent(this, ringing ? IncomingCallActivity.class : CallActivity.class);
+        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return i;
     }
 
     public static String numberOf(Call call) {
-        if (call == null || call.getDetails() == null || call.getDetails().getHandle() == null) {
-            return "";
-        }
+        if (call == null || call.getDetails().getHandle() == null) return "Unknown";
         return call.getDetails().getHandle().getSchemeSpecificPart();
     }
 
@@ -134,19 +84,13 @@ public class CallService extends InCallService {
     }
 
     public void answer() {
-        if (currentCall != null) {
-            currentCall.answer(VideoProfile.STATE_AUDIO_ONLY);
-        }
+        if (currentCall != null) currentCall.answer(VideoProfile.STATE_AUDIO_ONLY);
     }
 
     public void hangUp() {
-        if (currentCall != null) {
-            if (currentCall.getState() == Call.STATE_RINGING) {
-                currentCall.reject(false, null);
-            } else {
-                currentCall.disconnect();
-            }
-        }
+        if (currentCall == null) return;
+        if (currentCall.getState() == Call.STATE_RINGING) currentCall.reject(false, null);
+        else currentCall.disconnect();
     }
 
     public void toggleMute() {
@@ -156,69 +100,48 @@ public class CallService extends InCallService {
 
     public void toggleSpeaker() {
         speaker = !speaker;
-        setAudioRoute(speaker ? CallAudioState.ROUTE_SPEAKER : CallAudioState.ROUTE_EARPIECE);
+        setAudioRoute(speaker ? CallAudioState.ROUTE_SPEAKER : CallAudioState.ROUTE_WIRED_OR_EARPIECE);
     }
 
-    private void clear() {
-        currentCall = null;
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.cancel(NOTIF_ID);
+    public static void handle(String action) {
+        if (instance == null) return;
+        if ("answer".equals(action)) instance.answer();
+        if ("hangup".equals(action)) instance.hangUp();
+        if ("mute".equals(action)) instance.toggleMute();
+        if ("speaker".equals(action)) instance.toggleSpeaker();
     }
 
-    private PendingIntent action(String act, int code) {
-        Intent i = new Intent(act);
-        i.setPackage(getPackageName());
-        return PendingIntent.getBroadcast(this, code, i,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    private Notification.Action button(String label, String action, int code) {
+        Intent i = new Intent(this, CallReceiver.class).setAction(action);
+        PendingIntent p = PendingIntent.getBroadcast(this, code, i, PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Action.Builder(null, label, p).build();
     }
 
-    private void showNotification() {
+    private void notifyCall() {
         if (currentCall == null) return;
+        boolean ringing = currentCall.getState() == Call.STATE_RINGING;
+        String channel = ringing ? "incoming" : "ongoing";
         NotificationManager nm = getSystemService(NotificationManager.class);
-        if (Build.VERSION.SDK_INT >= 26) {
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL, "Ongoing call",
-                    NotificationManager.IMPORTANCE_LOW));
-            nm.createNotificationChannel(new NotificationChannel(CHANNEL_RING, "Incoming call",
-                    NotificationManager.IMPORTANCE_HIGH));
-        }
+        nm.createNotificationChannel(new NotificationChannel(channel, channel,
+                ringing ? NotificationManager.IMPORTANCE_HIGH : NotificationManager.IMPORTANCE_LOW));
 
         String number = numberOf(currentCall);
         String name = nameFor(this, number);
-        String title = name.length() > 0 ? name : number;
-        boolean ringing = currentCall.getState() == Call.STATE_RINGING;
-
-        Intent open = new Intent(this, ringing ? IncomingCallActivity.class : CallActivity.class);
-        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        open.putExtra("number", number);
-        open.putExtra("name", name);
-        PendingIntent openPi = PendingIntent.getActivity(this, 1, open,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-
-        Notification.Builder b = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(this, ringing ? CHANNEL_RING : CHANNEL)
-                : new Notification.Builder(this);
-
-        b.setSmallIcon(android.R.drawable.sym_action_call)
-                .setContentTitle(title)
+        Notification.Builder b = new Notification.Builder(this, channel)
+                .setSmallIcon(R.drawable.ic_call)
+                .setContentTitle(name.length() > 0 ? name : number)
                 .setContentText(ringing ? "Incoming call" : "Ongoing call")
                 .setOngoing(true)
-                .setContentIntent(openPi);
-
+                .setContentIntent(PendingIntent.getActivity(this, ringing ? 1 : 2,
+                        screen(currentCall), PendingIntent.FLAG_IMMUTABLE));
         if (ringing) {
-            b.addAction(new Notification.Action.Builder(null, "Answer",
-                    action(ACTION_ANSWER, 5)).build());
-            b.addAction(new Notification.Action.Builder(null, "Decline",
-                    action(ACTION_HANGUP, 4)).build());
+            b.addAction(button("Answer", "answer", 3));
+            b.addAction(button("Decline", "hangup", 4));
         } else {
-            b.setUsesChronometer(true);
-            b.addAction(new Notification.Action.Builder(null, "Speaker",
-                    action(ACTION_SPEAKER, 2)).build());
-            b.addAction(new Notification.Action.Builder(null, "Mute",
-                    action(ACTION_MUTE, 3)).build());
-            b.addAction(new Notification.Action.Builder(null, "Hang up",
-                    action(ACTION_HANGUP, 4)).build());
+            b.addAction(button("Speaker", "speaker", 5));
+            b.addAction(button("Mute", "mute", 6));
+            b.addAction(button("Hang up", "hangup", 4));
         }
-
-        nm.notify(NOTIF_ID, b.build());
+        nm.notify(77, b.build());
     }
 }
