@@ -2,6 +2,7 @@ package com.rudra.dialer;
 
 import android.Manifest;
 import android.app.role.RoleManager;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -11,6 +12,7 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.BlockedNumberContract;
 import android.provider.CallLog;
 import android.provider.ContactsContract;
 import android.telecom.TelecomManager;
@@ -23,6 +25,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
@@ -180,7 +183,7 @@ public class MainActivity extends AppCompatActivity {
         return t;
     }
 
-    private TextView row(String main, String sub) {
+    private TextView plainRow(String main, String sub) {
         TextView t = new TextView(this);
         t.setText(sub == null ? main : main + "\n" + sub);
         t.setTextSize(18);
@@ -188,11 +191,63 @@ public class MainActivity extends AppCompatActivity {
         return t;
     }
 
+    private TextView smallButton(String label, String color, View.OnClickListener l) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(15);
+        t.setTextColor(Color.parseColor(color));
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, 28, 0, 28);
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private View personRow(final String main, final String sub, final String num,
+                           final String nameOnly, boolean red) {
+        final LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView text = plainRow(main, sub);
+        if (red) text.setTextColor(Color.RED);
+        top.addView(text, new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView info = new TextView(this);
+        info.setText("i");
+        info.setTextSize(18);
+        info.setTypeface(Typeface.DEFAULT_BOLD);
+        info.setTextColor(BLUE);
+        info.setGravity(Gravity.CENTER);
+        info.setPadding(36, 0, 36, 0);
+        top.addView(info, new LinearLayout.LayoutParams(140, 140));
+        wrap.addView(top);
+
+        final LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setBackgroundColor(Color.parseColor("#F2F2F7"));
+        actions.setVisibility(View.GONE);
+        actions.addView(smallButton("Call", "#34C759", v -> startCall(num)),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        actions.addView(smallButton("SMS", "#007AFF", v -> sendSms(num)),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        actions.addView(smallButton("Block", "#FF3B30", v -> blockNumber(num)),
+                new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        wrap.addView(actions);
+
+        info.setOnClickListener(v -> actions.setVisibility(
+                actions.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+        return wrap;
+    }
+
     private View buildFavourites() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(title("Favourites"));
-        box.addView(row("No favourites yet", null));
+        box.addView(plainRow("No favourites yet", null));
         return box;
     }
 
@@ -200,7 +255,7 @@ public class MainActivity extends AppCompatActivity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(title("Settings"));
-        box.addView(row("Nothing here yet", null));
+        box.addView(plainRow("Nothing here yet", null));
         return box;
     }
 
@@ -212,7 +267,7 @@ public class MainActivity extends AppCompatActivity {
         scroll.addView(box);
 
         if (!has(Manifest.permission.READ_CALL_LOG)) {
-            box.addView(row("Call log permission needed", null));
+            box.addView(plainRow("Call log permission needed", null));
             return scroll;
         }
 
@@ -227,11 +282,8 @@ public class MainActivity extends AppCompatActivity {
                 int type = c.getInt(c.getColumnIndexOrThrow(CallLog.Calls.TYPE));
                 long date = c.getLong(c.getColumnIndexOrThrow(CallLog.Calls.DATE));
                 String label = (name != null && name.length() > 0) ? name : num;
-                TextView r = row(label, f.format(new Date(date)));
-                if (type == CallLog.Calls.MISSED_TYPE) r.setTextColor(Color.RED);
-                final String dial = num;
-                r.setOnClickListener(v -> startCall(dial));
-                box.addView(r);
+                box.addView(personRow(label, f.format(new Date(date)), num, name,
+                        type == CallLog.Calls.MISSED_TYPE));
                 count++;
             }
             c.close();
@@ -247,7 +299,7 @@ public class MainActivity extends AppCompatActivity {
         scroll.addView(box);
 
         if (!has(Manifest.permission.READ_CONTACTS)) {
-            box.addView(row("Contacts permission needed", null));
+            box.addView(plainRow("Contacts permission needed", null));
             return scroll;
         }
 
@@ -260,10 +312,7 @@ public class MainActivity extends AppCompatActivity {
                         ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME));
                 String num = c.getString(c.getColumnIndexOrThrow(
                         ContactsContract.CommonDataKinds.Phone.NUMBER));
-                TextView r = row(name, num);
-                final String dial = num;
-                r.setOnClickListener(v -> startCall(dial));
-                box.addView(r);
+                box.addView(personRow(name, num, num, name, false));
             }
             c.close();
         }
@@ -362,5 +411,24 @@ public class MainActivity extends AppCompatActivity {
         }
         Intent i = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + Uri.encode(num)));
         startActivity(i);
+    }
+
+    private void sendSms(String num) {
+        if (num == null || num.length() == 0) return;
+        Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(num)));
+        startActivity(i);
+    }
+
+    private void blockNumber(String num) {
+        if (num == null || num.length() == 0) return;
+        try {
+            ContentValues v = new ContentValues();
+            v.put(BlockedNumberContract.BlockedNumbers.COLUMN_ORIGINAL_NUMBER, num);
+            getContentResolver().insert(BlockedNumberContract.BlockedNumbers.CONTENT_URI, v);
+            Toast.makeText(this, "Blocked", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Set this app as the default phone app first",
+                    Toast.LENGTH_LONG).show();
+        }
     }
 }
