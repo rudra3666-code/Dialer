@@ -1,14 +1,15 @@
 package com.rudra.dialer;
 
+import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.telecom.Call;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -17,153 +18,101 @@ import androidx.appcompat.app.AppCompatActivity;
 public class IncomingCallActivity extends AppCompatActivity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private boolean done = false;
 
     private final Runnable watch = new Runnable() {
         @Override
         public void run() {
-            if (CallService.currentCall == null) {
+            Call call = CallService.currentCall;
+            if (call == null) {
                 finish();
-                return;
+            } else if (call.getState() != Call.STATE_RINGING) {
+                startActivity(new Intent(IncomingCallActivity.this, CallActivity.class));
+                finish();
+            } else {
+                handler.postDelayed(this, 300);
             }
-            if (CallService.currentCall.getState() != android.telecom.Call.STATE_RINGING) {
-                moveOn();
-                return;
-            }
-            handler.postDelayed(this, 500);
         }
     };
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-        setShowWhenLocked(true);
-        setTurnScreenOn(true);
-
-        final String number = getIntent().getStringExtra("number");
-        final String name = getIntent().getStringExtra("name");
-        boolean hasName = name != null && name.length() > 0;
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        String number = CallService.numberOf(CallService.currentCall);
+        String name = CallService.nameFor(this, number);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setBackgroundColor(Color.parseColor("#1C3A5E"));
-        root.setPadding(48, 200, 48, 120);
-
-        TextView label = new TextView(this);
-        label.setText("Incoming call");
-        label.setTextSize(16);
-        label.setTextColor(Color.parseColor("#B0C4DE"));
-        label.setGravity(Gravity.CENTER);
-        root.addView(label);
-
-        TextView nameView = new TextView(this);
-        nameView.setText(hasName ? name : number);
-        nameView.setTextSize(34);
-        nameView.setTextColor(Color.WHITE);
-        nameView.setGravity(Gravity.CENTER);
-        nameView.setPadding(0, 24, 0, 0);
-        root.addView(nameView);
-
-        if (hasName) {
-            TextView numView = new TextView(this);
-            numView.setText(number);
-            numView.setTextSize(18);
-            numView.setTextColor(Color.parseColor("#B0C4DE"));
-            numView.setGravity(Gravity.CENTER);
-            root.addView(numView);
-        }
-
-        View space = new View(this);
-        root.addView(space, new LinearLayout.LayoutParams(10, 0, 1f));
+        root.setPadding(dp(16), dp(80), dp(16), dp(64));
+        root.addView(text("Incoming call", 16));
+        root.addView(text(name.length() > 0 ? name + "\n" + number : number, 32));
+        root.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
+        root.addView(text("Swipe up or tap", 14));
 
         LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
-
-        TextView decline = swipeButton("Decline", "#FF3B30", false);
-        TextView accept = swipeButton("Accept", "#34C759", true);
-
-        FrameLayout left = new FrameLayout(this);
-        left.addView(decline, new FrameLayout.LayoutParams(220, 220, Gravity.CENTER));
-        FrameLayout right = new FrameLayout(this);
-        right.addView(accept, new FrameLayout.LayoutParams(220, 220, Gravity.CENTER));
-
-        row.addView(left, new LinearLayout.LayoutParams(0, 600, 1f));
-        row.addView(right, new LinearLayout.LayoutParams(0, 600, 1f));
+        row.setClipChildren(false);
+        root.setClipChildren(false);
+        row.addView(button("Decline", "#EF4444", "hangup"), size());
+        row.addView(button("Accept", "#10B981", "answer"), size());
         root.addView(row);
-
         setContentView(root);
-        handler.postDelayed(watch, 500);
     }
 
-    private TextView swipeButton(String text, String color, final boolean accept) {
-        final TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextSize(14);
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private LinearLayout.LayoutParams size() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(84), dp(84));
+        p.setMargins(dp(40), dp(24), dp(40), 0);
+        return p;
+    }
+
+    private TextView text(String s, int size) {
+        TextView t = new TextView(this);
+        t.setText(s);
+        t.setTextSize(size);
         t.setTextColor(Color.WHITE);
         t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private TextView button(String label, String color, String action) {
+        TextView t = text(label, 14);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
         g.setColor(Color.parseColor(color));
         t.setBackground(g);
-
+        t.setOnClickListener(v -> CallService.handle(action));
         t.setOnTouchListener(new View.OnTouchListener() {
-            float startY;
+            float start;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
-                switch (e.getAction()) {
-                    case MotionEvent.ACTION_DOWN:
-                        startY = e.getRawY();
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        float dy = e.getRawY() - startY;
-                        if (dy < 0) v.setTranslationY(dy);
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                        float moved = startY - e.getRawY();
-                        if (moved > 200 || Math.abs(moved) < 10) {
-                            decide(accept);
-                        } else {
-                            v.animate().translationY(0).setDuration(150).start();
-                        }
-                        return true;
+                if (e.getAction() == MotionEvent.ACTION_DOWN) start = e.getRawY();
+                float up = start - e.getRawY();
+                if (e.getAction() == MotionEvent.ACTION_MOVE && up > 0) v.setTranslationY(-up);
+                if (e.getAction() == MotionEvent.ACTION_UP) {
+                    v.setTranslationY(0);
+                    if (up > dp(60) || Math.abs(up) < dp(8)) v.performClick();
                 }
-                return false;
+                return true;
             }
         });
         return t;
     }
 
-    private void decide(boolean accept) {
-        if (done) return;
-        done = true;
-        if (CallService.instance != null) {
-            if (accept) {
-                CallService.instance.answer();
-            } else {
-                CallService.instance.hangUp();
-            }
-        }
-        if (accept) {
-            moveOn();
-        } else {
-            finish();
-        }
-    }
-
-    private void moveOn() {
-        android.content.Intent i = new android.content.Intent(this, CallActivity.class);
-        i.putExtra("number", getIntent().getStringExtra("number"));
-        i.putExtra("name", getIntent().getStringExtra("name"));
-        startActivity(i);
-        finish();
+    @Override
+    protected void onResume() {
+        super.onResume();
+        handler.post(watch);
     }
 
     @Override
-    protected void onDestroy() {
-        super.onDestroy();
+    protected void onPause() {
+        super.onPause();
         handler.removeCallbacks(watch);
     }
 }
