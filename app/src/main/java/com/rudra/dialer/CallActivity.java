@@ -5,8 +5,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.telecom.Call;
 import android.view.Gravity;
 import android.view.View;
+import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -17,134 +19,136 @@ import java.util.Locale;
 public class CallActivity extends AppCompatActivity {
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private int seconds = 0;
-    private TextView timerView;
-    private boolean speakerOn = false;
-    private boolean muteOn = false;
+    private TextView timer;
+    private TextView title;
+    private TextView speaker;
+    private TextView mute;
+    private GridLayout pad;
 
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
-            seconds++;
-            timerView.setText(String.format(Locale.US, "%02d:%02d", seconds / 60, seconds % 60));
-            if (CallService.currentCall == null) {
+            Call call = CallService.currentCall;
+            if (call == null) {
                 finish();
                 return;
             }
-            handler.postDelayed(this, 1000);
+            if (call.getState() == Call.STATE_ACTIVE) {
+                long s = (System.currentTimeMillis() - call.getDetails().getConnectTimeMillis()) / 1000;
+                timer.setText(String.format(Locale.US, "%02d:%02d", s / 60, s % 60));
+            } else {
+                timer.setText("Calling...");
+            }
+            String number = CallService.numberOf(call);
+            String name = CallService.nameFor(CallActivity.this, number);
+            title.setText(name.length() > 0 ? name + "\n" + number : number);
+            if (CallService.instance != null) {
+                paint(speaker, CallService.instance.speaker);
+                paint(mute, CallService.instance.muted);
+            }
+            handler.postDelayed(this, 500);
         }
     };
 
     @Override
-    protected void onCreate(Bundle savedInstanceState) {
-        super.onCreate(savedInstanceState);
-
-        String number = getIntent().getStringExtra("number");
-        String name = getIntent().getStringExtra("name");
-
+    protected void onCreate(Bundle state) {
+        super.onCreate(state);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);
         root.setBackgroundColor(Color.parseColor("#1C3A5E"));
-        root.setPadding(48, 160, 48, 96);
+        root.setPadding(dp(16), dp(64), dp(16), dp(48));
 
-        timerView = new TextView(this);
-        timerView.setText("00:00");
-        timerView.setTextSize(16);
-        timerView.setTextColor(Color.parseColor("#B0C4DE"));
-        timerView.setGravity(Gravity.CENTER);
-        root.addView(timerView);
+        timer = text("", 16);
+        title = text("", 30);
+        root.addView(timer);
+        root.addView(title);
+        root.addView(new View(this), new LinearLayout.LayoutParams(1, 0, 1f));
 
-        TextView nameView = new TextView(this);
-        boolean hasName = name != null && name.length() > 0;
-        nameView.setText(hasName ? name : number);
-        nameView.setTextSize(32);
-        nameView.setTextColor(Color.WHITE);
-        nameView.setGravity(Gravity.CENTER);
-        nameView.setPadding(0, 16, 0, 0);
-        root.addView(nameView);
-
-        if (hasName) {
-            TextView numView = new TextView(this);
-            numView.setText(number);
-            numView.setTextSize(16);
-            numView.setTextColor(Color.parseColor("#B0C4DE"));
-            numView.setGravity(Gravity.CENTER);
-            root.addView(numView);
+        pad = new GridLayout(this);
+        pad.setColumnCount(3);
+        pad.setVisibility(View.GONE);
+        for (char c : "123456789*0#".toCharArray()) {
+            TextView key = circle(String.valueOf(c), 24);
+            key.setOnClickListener(v -> {
+                Call call = CallService.currentCall;
+                if (call == null) return;
+                call.playDtmfTone(c);
+                handler.postDelayed(call::stopDtmfTone, 150);
+            });
+            add(pad, key, 64);
         }
+        root.addView(pad);
 
-        View space = new View(this);
-        root.addView(space, new LinearLayout.LayoutParams(10, 0, 1f));
+        LinearLayout row = new LinearLayout(this);
+        speaker = circle("Speaker", 13);
+        speaker.setOnClickListener(v -> CallService.handle("speaker"));
+        TextView keypad = circle("Keypad", 13);
+        keypad.setOnClickListener(v -> pad.setVisibility(
+                pad.getVisibility() == View.GONE ? View.VISIBLE : View.GONE));
+        mute = circle("Mute", 13);
+        mute.setOnClickListener(v -> CallService.handle("mute"));
+        add(row, speaker, 80);
+        add(row, keypad, 80);
+        add(row, mute, 80);
+        root.addView(row);
 
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setGravity(Gravity.CENTER);
-
-        final TextView speaker = circle("Speaker", Color.parseColor("#33FFFFFF"));
-        speaker.setOnClickListener(v -> {
-            speakerOn = !speakerOn;
-            if (CallService.instance != null) CallService.instance.toggleSpeaker();
-            paint(speaker, speakerOn);
-        });
-
-        final TextView keypad = circle("Keypad", Color.parseColor("#33FFFFFF"));
-
-        final TextView mute = circle("Mute", Color.parseColor("#33FFFFFF"));
-        mute.setOnClickListener(v -> {
-            muteOn = !muteOn;
-            if (CallService.instance != null) CallService.instance.toggleMute();
-            paint(mute, muteOn);
-        });
-
-        buttons.addView(speaker, btnParams());
-        buttons.addView(keypad, btnParams());
-        buttons.addView(mute, btnParams());
-        root.addView(buttons);
-
-        TextView end = circle("End", Color.parseColor("#FF3B30"));
+        TextView end = circle("End", 16);
+        ((GradientDrawable) end.getBackground()).setColor(Color.parseColor("#EF4444"));
         end.setOnClickListener(v -> {
-            if (CallService.instance != null) CallService.instance.hangUp();
+            CallService.handle("hangup");
             finish();
         });
-        LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(200, 200);
-        ep.topMargin = 80;
-        ep.gravity = Gravity.CENTER_HORIZONTAL;
-        root.addView(end, ep);
-
+        add(root, end, 80);
         setContentView(root);
-        handler.postDelayed(tick, 1000);
     }
 
-    private LinearLayout.LayoutParams btnParams() {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(200, 200);
-        p.setMargins(24, 0, 24, 0);
-        return p;
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
     }
 
-    private TextView circle(String label, int color) {
+    private void add(android.view.ViewGroup parent, View child, int size) {
+        android.view.ViewGroup.MarginLayoutParams p = parent instanceof GridLayout
+                ? new GridLayout.LayoutParams()
+                : new LinearLayout.LayoutParams(dp(size), dp(size));
+        p.width = dp(size);
+        p.height = dp(size);
+        p.setMargins(dp(14), dp(10), dp(14), dp(10));
+        parent.addView(child, p);
+    }
+
+    private TextView text(String s, int size) {
         TextView t = new TextView(this);
-        t.setText(label);
-        t.setTextSize(13);
+        t.setText(s);
+        t.setTextSize(size);
         t.setTextColor(Color.WHITE);
         t.setGravity(Gravity.CENTER);
+        return t;
+    }
+
+    private TextView circle(String label, int size) {
+        TextView t = text(label, size);
         GradientDrawable g = new GradientDrawable();
         g.setShape(GradientDrawable.OVAL);
-        g.setColor(color);
+        g.setColor(Color.parseColor("#33FFFFFF"));
         t.setBackground(g);
         return t;
     }
 
     private void paint(TextView t, boolean on) {
-        GradientDrawable g = new GradientDrawable();
-        g.setShape(GradientDrawable.OVAL);
-        g.setColor(on ? Color.WHITE : Color.parseColor("#33FFFFFF"));
-        t.setBackground(g);
+        ((GradientDrawable) t.getBackground()).setColor(on ? Color.WHITE : Color.parseColor("#33FFFFFF"));
         t.setTextColor(on ? Color.BLACK : Color.WHITE);
     }
 
     @Override
-    protected void onDestroy() {
-        super.onDestroy();
+    protected void onResume() {
+        super.onResume();
+        handler.post(tick);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
         handler.removeCallbacks(tick);
     }
 }
