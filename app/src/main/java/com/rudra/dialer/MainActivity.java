@@ -90,7 +90,7 @@ public class MainActivity extends AppCompatActivity {
             cell.addView(pills[i], pp);
             cell.setOnClickListener(v -> showTab(index));
             bar.addView(cell, new LinearLayout.LayoutParams(0, -2, 1f));
-            if (i == 0) cell.setVisibility(View.GONE);
+            if (i == 0) cell.setVisibility(View.GONE); // Favorites hata diya
         }
         root.addView(bar);
         setContentView(root);
@@ -292,12 +292,75 @@ public class MainActivity extends AppCompatActivity {
             t.setPadding(dp(16), dp(18), dp(16), dp(18));
             t.setOnClickListener(v -> askDefaultDialer());
             box.addView(t);
-        } else if (index == 1) {
-            recents(box);
+
+            TextView about = text("About\n\nVersion 0.0.3\nThanks for downloading this app\nRudra Prasad", 16, dark);
+            about.setBackground(round(light, 18, line));
+            about.setPadding(dp(16), dp(20), dp(16), dp(20));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(16);
+            box.addView(about, lp);
         } else {
-            contacts(box);
+            load(box, index);
         }
         return scroll;
+    }
+
+    // लिस्ट बैकग्राउंड में पढ़ी जाती है, ताकि ऐप अटके नहीं
+    private void load(final LinearLayout box, final int index) {
+        final boolean calls = index == 1;
+        if (!has(calls ? Manifest.permission.READ_CALL_LOG : Manifest.permission.READ_CONTACTS)) {
+            message(box, "Permission needed");
+            return;
+        }
+        new Thread(() -> {
+            final java.util.ArrayList<String[]> list = new java.util.ArrayList<>();
+            Cursor c = getContentResolver().query(
+                    calls ? CallLog.Calls.CONTENT_URI : ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    null, null, null,
+                    calls ? CallLog.Calls.DATE + " DESC"
+                            : ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC");
+            if (c != null) {
+                SimpleDateFormat f = new SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault());
+                while (c.moveToNext() && !(calls && list.size() >= 100)) {
+                    String num = c.getString(c.getColumnIndexOrThrow(calls ? CallLog.Calls.NUMBER
+                            : ContactsContract.CommonDataKinds.Phone.NUMBER));
+                    String name = c.getString(c.getColumnIndexOrThrow(calls ? CallLog.Calls.CACHED_NAME
+                            : ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME));
+                    String sub = num;
+                    boolean missed = false;
+                    if (calls) {
+                        sub = f.format(new Date(c.getLong(c.getColumnIndexOrThrow(CallLog.Calls.DATE))));
+                        missed = c.getInt(c.getColumnIndexOrThrow(CallLog.Calls.TYPE))
+                                == CallLog.Calls.MISSED_TYPE;
+                    }
+                    String main = name != null && name.length() > 0 ? name : num;
+                    list.add(new String[]{main, sub, num, missed ? "1" : ""});
+                }
+                c.close();
+            }
+            runOnUiThread(() -> {
+                if (list.isEmpty()) message(box, "Nothing here yet");
+                else showRows(box, list, 0);
+            });
+        }).start();
+    }
+
+    // एक बार में 30 ही पंक्तियाँ बनती हैं
+    private void showRows(final LinearLayout box, final java.util.ArrayList<String[]> list, int from) {
+        final int end = Math.min(from + 30, list.size());
+        for (int i = from; i < end; i++) {
+            String[] r = list.get(i);
+            person(box, r[0], r[1], r[2], r[3].length() > 0);
+        }
+        if (end < list.size()) {
+            final TextView more = text("Show more", 16, blue);
+            more.setPadding(0, dp(16), 0, dp(16));
+            more.setOnClickListener(v -> {
+                box.removeView(more);
+                showRows(box, list, end);
+            });
+            box.addView(more);
+        }
     }
 
     private void message(LinearLayout box, String s) {
@@ -328,13 +391,14 @@ public class MainActivity extends AppCompatActivity {
         c.close();
     }
 
-    private void contacts(LinearLayout box) {
+    private void contacts(LinearLayout box, boolean starredOnly) {
         if (!has(Manifest.permission.READ_CONTACTS)) {
             message(box, "Contacts permission needed");
             return;
         }
         Cursor c = getContentResolver().query(
-                ContactsContract.CommonDataKinds.Phone.CONTENT_URI, null, null, null,
+                ContactsContract.CommonDataKinds.Phone.CONTENT_URI, null,
+                starredOnly ? ContactsContract.CommonDataKinds.Phone.STARRED + "=1" : null, null,
                 ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME + " ASC");
         if (c == null) return;
         while (c.moveToNext()) {
@@ -344,7 +408,7 @@ public class MainActivity extends AppCompatActivity {
                     ContactsContract.CommonDataKinds.Phone.NUMBER));
             person(box, name, num, num, false);
         }
-        if (c.getCount() == 0) message(box, "No contacts");
+        if (c.getCount() == 0) message(box, starredOnly ? "No favorites yet" : "No contacts");
         c.close();
     }
 
@@ -394,6 +458,7 @@ public class MainActivity extends AppCompatActivity {
             askPermissions();
             return;
         }
+        // placeCall: इमरजेंसी नंबर पर फ़ोन की अपनी कॉल स्क्रीन खुलती है
         getSystemService(TelecomManager.class).placeCall(Uri.fromParts("tel", num, null), null);
     }
 
